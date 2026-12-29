@@ -37,8 +37,9 @@ h1{font-size:23px;font-weight:800;letter-spacing:.5px;line-height:1.2}
 #suggest.on{display:block}
 .sug{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;cursor:pointer;transition:background .15s}
 .sug:hover,.sug:active{background:rgba(255,255,255,.07)}
-.sug .st{flex:1;min-width:0;font-size:14.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sug .sm{flex:none;font-size:11px;color:#9b92d1;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sug .si{flex:1;min-width:0;display:flex;flex-direction:column}
+.sug .st{font-size:14.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.sug .sm{font-size:11px;color:#9b92d1;margin-top:3px;line-height:1.4;overflow-wrap:anywhere}
 .sug .src{flex:none;font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:6px;background:rgba(124,92,255,.22);color:#cfc7ff}
 .sug-none{padding:12px;text-align:center;font-size:12.5px;color:#9b92d1}
 #status{text-align:center;font-size:12.5px;min-height:20px;margin:8px 0;font-weight:500;transition:color .2s}
@@ -52,7 +53,7 @@ h1{font-size:23px;font-weight:800;letter-spacing:.5px;line-height:1.2}
 #list .mv.top:nth-child(2) .rk{background:linear-gradient(145deg,#e8edff,#a6b2d8);color:#2b3350;box-shadow:0 6px 14px rgba(180,195,235,.28)}
 #list .mv.top:nth-child(3) .rk{background:linear-gradient(145deg,#f5b98a,#cc7f4a);color:#3b1e0c;box-shadow:0 6px 14px rgba(204,127,74,.28)}
 .mv .info{flex:1;min-width:0}
-.mv .t{font-size:15.5px;font-weight:650;letter-spacing:.2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mv .t{font-size:15.5px;font-weight:650;letter-spacing:.2px;line-height:1.35;overflow-wrap:anywhere}
 .mv .bar{height:7px;background:rgba(255,255,255,.08);border-radius:999px;margin-top:8px;overflow:hidden}
 .mv .bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#8b5cf6,#60a5fa);box-shadow:0 0 10px rgba(124,92,255,.5)}
 .mv.top .bar i{background:linear-gradient(90deg,#ff7eb3,#ffb86c);box-shadow:0 0 10px rgba(255,126,179,.45)}
@@ -269,9 +270,9 @@ function renderSuggest(){
   }
   box.innerHTML=suggestList.map(function(s){
     return '<div class="sug" data-t="'+encodeURIComponent(s.t)+'">'
-      +'<span class="st">'+esc(s.t)+'</span>'
-      +'<span class="sm">'+esc(s.meta||'')+'</span>'
-      +'<span class="src">'+esc(s.src)+'</span></div>';
+      +'<span class="si"><span class="st">'+esc(s.t)+'</span>'
+      +(s.meta?'<span class="sm">'+esc(s.meta)+'</span>':'')
+      +'</span><span class="src">'+esc(s.src)+'</span></div>';
   }).join('')+'<div class="sug-fb">没找到想要的？<b data-nofb="1">点这里反馈</b></div>';
   box.classList.add('on');
 }
