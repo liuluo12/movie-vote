@@ -72,6 +72,27 @@ h1{font-size:23px;font-weight:800;letter-spacing:.5px;line-height:1.2}
 #admbar button{width:100%;font-family:inherit;cursor:pointer;background:rgba(255,94,143,.1);border:1px solid rgba(255,94,143,.32);color:#ff9db5;border-radius:14px;padding:12px;font-size:13px;font-weight:700;transition:all .18s}
 #admbar button:hover{background:rgba(255,94,143,.16)}
 #admbar button:disabled{opacity:.5}
+#admbar button + button{margin-top:8px}
+.fbwrap{margin-top:10px;text-align:center}
+#fbBtn{background:none;border:0;color:#8f86c9;font-size:12px;font-family:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:4px}
+#fbBtn:active{color:#cfc7ff}
+.fbpanel{display:none;margin-top:10px;text-align:left;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:10px}
+.fbpanel.on{display:block}
+.fbpanel input{width:100%;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:10px;color:#fff;padding:10px 12px;font-size:13.5px;font-family:inherit;outline:none;margin-bottom:8px}
+.fbpanel input:focus{border-color:rgba(139,92,246,.65)}
+.fbacts{display:flex;gap:8px}
+.fbacts button{flex:1;border:0;border-radius:10px;padding:9px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer}
+#fbSubmit{background:linear-gradient(135deg,#8b5cf6,#6366f1);color:#fff}
+#fbCancel{background:rgba(255,255,255,.07);color:#cfc8ff;border:1px solid rgba(255,255,255,.1)}
+.sug-fb{padding:10px 4px 2px;text-align:center;font-size:12px;color:#9b92d1}
+.sug-fb b{color:#c9bfff;cursor:pointer;font-weight:700}
+#fbList{display:none;margin-top:10px}
+#fbList.on{display:block}
+#admbar .fbitem{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px;margin-top:8px;font-size:13px;text-align:left}
+#admbar .fbitem .ft{font-weight:700;margin-bottom:3px}
+#admbar .fbitem .fm{color:#9b92d1;font-size:12px;line-height:1.5}
+#admbar .fbitem .fa{margin-top:8px}
+#admbar .fbitem .fa button{width:auto;background:rgba(124,92,255,.25);border:1px solid rgba(155,130,255,.45);color:#e2dcff;border-radius:9px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;margin-top:0}
 </style>
 </head>
 <body>
@@ -96,9 +117,17 @@ h1{font-size:23px;font-weight:800;letter-spacing:.5px;line-height:1.2}
   </div>
   <div id="suggest"></div>
 </div>
+<div class="fbwrap">
+  <button id="fbBtn" type="button">没找到电影？点这里反馈</button>
+  <div id="fbPanel" class="fbpanel">
+    <input id="fbName" maxlength="40" placeholder="想反馈的电影名" autocomplete="off">
+    <input id="fbNote" maxlength="80" placeholder="补充说明（可选，比如上映年份）" autocomplete="off">
+    <div class="fbacts"><button id="fbSubmit" type="button">提交反馈</button><button id="fbCancel" type="button">取消</button></div>
+  </div>
+</div>
 <div id="status"></div>
 <div id="list"><div class="empty">🎬<br>正在加载票数…</div></div>
-<div id="admbar"><button id="admReset">🗑 清零重开（保留电影名单）</button></div>
+<div id="admbar"><button id="admReset">🗑 清零重开（保留电影名单）</button><button id="admFb">📮 反馈（0）</button><div id="fbList"></div></div>
 <div class="me" id="me"></div>
 <script>
 var STORE_KEY='mvZ054Zf5GpbqWkQdRXwb9XfVZ0s';
@@ -114,6 +143,7 @@ var IS_MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
 var events=[];      // 服务端事件（含本地乐观事件）
 var ctlEvents=[];
+var fbEvents=[];     // 用户反馈（找不到的电影）
 var pending=[];     // 尚未确认写入的事件
 var state={movies:[],resetT:0,loaded:false};
 var seenUid={};
@@ -232,7 +262,8 @@ function hideSuggest(){
 function renderSuggest(){
   var box=document.getElementById('suggest');
   if(!suggestList.length){
-    box.innerHTML='<div class="sug-none">'+(wikiPending?'正在搜索相关电影…':'没有找到相关电影，换个关键词试试')+'</div>';
+    box.innerHTML='<div class="sug-none">'+(wikiPending?'正在搜索相关电影…':'没有找到相关电影，换个关键词试试')+'</div>'
+      +(!wikiPending?'<div class="sug-fb">还是没有？<b data-nofb="1">点这里反馈</b></div>':'');
     box.classList.add('on');
     return;
   }
@@ -241,8 +272,51 @@ function renderSuggest(){
       +'<span class="st">'+esc(s.t)+'</span>'
       +'<span class="sm">'+esc(s.meta||'')+'</span>'
       +'<span class="src">'+esc(s.src)+'</span></div>';
-  }).join('');
+  }).join('')+'<div class="sug-fb">没找到想要的？<b data-nofb="1">点这里反馈</b></div>';
   box.classList.add('on');
+}
+var dbCbSeq=0;
+function searchDouban(q){
+  return new Promise(function(resolve){
+    var name='dbcb'+(++dbCbSeq)+Date.now().toString(36);
+    var script=document.createElement('script');
+    var done=false;
+    var to=setTimeout(function(){finish([]);},6000);
+    function finish(res){
+      if(done)return;done=true;
+      clearTimeout(to);
+      try{delete window[name];}catch(_){window[name]=undefined;}
+      if(script.parentNode)script.parentNode.removeChild(script);
+      resolve(res||[]);
+    }
+    window[name]=function(data){
+      var items=(data&&data.subjects&&data.subjects.items)||[];
+      var out=[];
+      items.forEach(function(it){
+        var t=it&&it.target;
+        if(!t||!t.title)return;
+        var rv=(t.rating&&typeof t.rating.value==='number')?t.rating.value:0;
+        var year=t.year||'';
+        var sub=String(t.card_subtitle||'').split('/')[0].trim();
+        var meta=[];
+        if(year)meta.push(year);
+        if(rv>0)meta.push('豆瓣 '+rv);
+        if(sub)meta.push(sub);
+        out.push({
+          t:String(t.title).trim(),
+          meta:meta.join(' · '),
+          src:'豆瓣',
+          year:year,
+          score:movNorm(t.title)===movNorm(q)?-1:(movNorm(t.title).indexOf(movNorm(q))===0?0:1),
+          r:rv
+        });
+      });
+      finish(out.slice(0,8));
+    };
+    script.onerror=function(){finish([]);};
+    script.src='https://m.douban.com/rexxar/api/v2/search/subjects?q='+encodeURIComponent(q)+'&type=movie&start=0&count=10&callback='+name+'&_='+Date.now();
+    document.head.appendChild(script);
+  });
 }
 function onInputChange(){
   selectedMovie=null;
@@ -254,10 +328,12 @@ function onInputChange(){
   renderSuggest();
   clearTimeout(sugTimer);
   sugTimer=setTimeout(async function(){
-    var wd=await searchWiki(v);
+    var db=await searchDouban(v);
+    var wd=[];
+    if(!db.length)wd=await searchWiki(v);
     if(document.getElementById('name').value.trim()!==v)return;
     wikiPending=false;
-    mergeSuggest(wd);
+    mergeSuggest(db);mergeSuggest(wd);
     renderSuggest();
   },300);
 }
@@ -269,6 +345,12 @@ async function resolveMovie(name){
     }
   }
   if(selectedMovie&&movNorm(selectedMovie.t)===n)return {t:selectedMovie.t,src:selectedMovie.src};
+  try{
+    var db=await searchDouban(name);
+    for(var a=0;a<db.length;a++){
+      if(movNorm(db[a].t)===n)return {t:db[a].t,src:'douban'};
+    }
+  }catch(_){}
   var res=await searchWiki(name);
   for(var j=0;j<res.length;j++){
     var names=res[j].names||[res[j].t];
@@ -283,6 +365,7 @@ document.getElementById('name').addEventListener('keydown',function(e){
   if(e.key==='Enter'){e.preventDefault();document.getElementById('addBtn').click();}
 });
 document.getElementById('suggest').addEventListener('click',function(ev){
+  if(ev.target.closest('[data-nofb]')){openFeedback();return;}
   var el=ev.target.closest('.sug');
   if(!el)return;
   var t=decodeURIComponent(el.getAttribute('data-t'));
@@ -295,6 +378,60 @@ document.getElementById('suggest').addEventListener('click',function(ev){
 });
 document.addEventListener('click',function(ev){
   if(!ev.target.closest('.addcard'))hideSuggest();
+});
+function openFeedback(){
+  var p=document.getElementById('fbPanel');
+  p.classList.add('on');
+  var nm=document.getElementById('fbName');
+  if(!nm.value)nm.value=document.getElementById('name').value.trim();
+  nm.focus();
+}
+function renderFb(){
+  var btn=document.getElementById('admFb');
+  var list=document.getElementById('fbList');
+  if(!btn||!list)return;
+  var arr=fbEvents.filter(function(o){return o&&o.t;}).slice().sort(function(a,b){return (b.ts||0)-(a.ts||0);});
+  btn.textContent='📮 反馈（'+arr.length+'）';
+  if(!arr.length){list.innerHTML='<div class="fm" style="text-align:center;padding:8px">暂时没有反馈</div>';return;}
+  list.innerHTML=arr.slice(0,30).map(function(o){
+    var ts=o.ts?new Date(o.ts):null;
+    var time=ts?((ts.getMonth()+1)+'/'+ts.getDate()+' '+('0'+ts.getHours()).slice(-2)+':'+('0'+ts.getMinutes()).slice(-2)):'';
+    return '<div class="fbitem"><div class="ft">《'+esc(o.t)+'》</div>'
+      +(o.m?'<div class="fm">'+esc(o.m)+'</div>':'')
+      +'<div class="fm">'+time+'</div>'
+      +'<div class="fa"><button type="button" data-fbadd="'+encodeURIComponent(o.t)+'">＋ 加入候选</button></div></div>';
+  }).join('');
+}
+document.getElementById('fbBtn').onclick=function(){
+  if(document.getElementById('fbPanel').classList.contains('on'))document.getElementById('fbPanel').classList.remove('on');
+  else openFeedback();
+};
+document.getElementById('fbCancel').onclick=function(){
+  document.getElementById('fbPanel').classList.remove('on');
+};
+document.getElementById('fbSubmit').onclick=async function(){
+  var nm=document.getElementById('fbName').value.trim();
+  var note=document.getElementById('fbNote').value.trim();
+  if(!nm){st('先填写要反馈的电影名','warn');return;}
+  this.disabled=true;st('正在提交反馈…');
+  try{
+    await publishFeedback({t:nm,m:note,d:DEV,ts:Date.now()});
+    document.getElementById('fbPanel').classList.remove('on');
+    document.getElementById('fbName').value='';
+    document.getElementById('fbNote').value='';
+    st('反馈已提交，感谢！','ok');
+  }catch(e){st('反馈提交失败：'+e.message,'err');}
+  this.disabled=false;
+};
+document.getElementById('admFb').onclick=function(){
+  document.getElementById('fbList').classList.toggle('on');
+};
+document.getElementById('fbList').addEventListener('click',function(ev){
+  var b=ev.target.closest('button[data-fbadd]');
+  if(!b)return;
+  var t=decodeURIComponent(b.getAttribute('data-fbadd'));
+  document.getElementById('name').value=t;
+  document.getElementById('addBtn').click();
 });
 
 function myVote(){
@@ -370,11 +507,11 @@ async function apiGet(){
     if(!r.ok)throw new Error('读取失败 HTTP '+r.status);
     txt=(await r.text()).trim();
   }finally{clearTimeout(to);}
-  if(!txt)return {events:[],ctl:[]};
+  if(!txt)return {events:[],ctl:[],fb:[]};
   try{
     var d=JSON.parse(txt);
-    return {events:d.events||[],ctl:d.ctl||[]};
-  }catch(_){return {events:[],ctl:[]};}
+    return {events:d.events||[],ctl:d.ctl||[],fb:d.fb||[]};
+  }catch(_){return {events:[],ctl:[],fb:[]};}
 }
 async function apiPut(data){
   var ctl=new AbortController(),to=setTimeout(function(){ctl.abort();},15000);
@@ -383,7 +520,7 @@ async function apiPut(data){
     r=await fetch(STORE_WRITE,{
       method:'POST',
       headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:'key='+encodeURIComponent(STORE_KEY)+'&value='+encodeURIComponent(JSON.stringify({events:data.events||[],ctl:data.ctl||[]})),
+      body:'key='+encodeURIComponent(STORE_KEY)+'&value='+encodeURIComponent(JSON.stringify({events:data.events||[],ctl:data.ctl||[],fb:data.fb||[]})),
       signal:ctl.signal
     });
   }finally{clearTimeout(to);}
@@ -396,17 +533,22 @@ async function apiPut(data){
 function absorb(remote){
   var rEvents=(remote&&remote.events)||[];
   var rCtl=(remote&&remote.ctl)||[];
+  var rFb=(remote&&remote.fb)||[];
   var seen={};
   // 保留本地待写入事件，其它与服务端对齐
   var locals=pending.slice();
   events=rEvents.slice();
   ctlEvents=rCtl.slice();
+  fbEvents=rFb.slice();
   events.forEach(function(o){if(o&&o.uid)seen['e'+o.uid]=1;});
   ctlEvents.forEach(function(o){if(o&&o.uid)seen['c'+o.uid]=1;});
+  fbEvents.forEach(function(o){if(o&&o.uid)seen['f'+o.uid]=1;});
   locals.forEach(function(p){
-    var key=(p.__ctl?'c':'e')+p.uid;
-    if(seen[key])return;
-    if(p.__ctl)ctlEvents.push(p); else events.push(p);
+    var pre=p.__fb?'f':(p.__ctl?'c':'e');
+    if(seen[pre+p.uid])return;
+    if(p.__fb)fbEvents.push(p);
+    else if(p.__ctl)ctlEvents.push(p);
+    else events.push(p);
   });
 }
 
@@ -423,10 +565,12 @@ function refreshState(){
   var sig=JSON.stringify([state.movies,state.resetT,isAdmin(),IS_MOBILE,myVote()]);
   if(sig===lastSig){
     document.getElementById('upd').textContent='更新于 '+new Date().toLocaleTimeString('zh',{hour12:false});
+    renderFb();
     return;
   }
   lastSig=sig;
   render();
+  renderFb();
 }
 
 async function loadAll(manual){
@@ -455,19 +599,30 @@ async function publish(obj,isCtl){
   refreshState();
   await flush();
 }
+async function publishFeedback(obj){
+  obj.uid=obj.uid||uid();
+  obj.ts=obj.ts||Date.now();
+  var rec=JSON.parse(JSON.stringify(obj));
+  rec.__fb=true;
+  pending.push(rec);
+  fbEvents.push(rec);
+  renderFb();
+  await flush();
+}
 
 function mergeForWrite(remote,pendingList){
-  var out={events:((remote&&remote.events)||[]).slice(),ctl:((remote&&remote.ctl)||[]).slice()};
+  var out={events:((remote&&remote.events)||[]).slice(),ctl:((remote&&remote.ctl)||[]).slice(),fb:((remote&&remote.fb)||[]).slice()};
   var have={};
   out.events.forEach(function(o){if(o&&o.uid)have['e'+o.uid]=1;});
   out.ctl.forEach(function(o){if(o&&o.uid)have['c'+o.uid]=1;});
+  out.fb.forEach(function(o){if(o&&o.uid)have['f'+o.uid]=1;});
   pendingList.forEach(function(p){
-    var key=(p.__ctl?'c':'e')+p.uid;
-    if(have[key])return;
-    have[key]=1;
+    var pre=p.__fb?'f':(p.__ctl?'c':'e');
+    if(have[pre+p.uid])return;
+    have[pre+p.uid]=1;
     var clean=JSON.parse(JSON.stringify(p));
-    delete clean.__ctl;
-    if(p.__ctl)out.ctl.push(clean); else out.events.push(clean);
+    delete clean.__ctl;delete clean.__fb;
+    if(pre==='f')out.fb.push(clean); else if(pre==='c')out.ctl.push(clean); else out.events.push(clean);
   });
   return out;
 }
@@ -482,7 +637,7 @@ async function flush(){
         var merged=mergeForWrite(cur,pending);
         await apiPut(merged);
         pending=[];
-        events=merged.events;ctlEvents=merged.ctl;
+        events=merged.events;ctlEvents=merged.ctl;fbEvents=merged.fb||[];
         refreshState();
         ok=true;
         break;
