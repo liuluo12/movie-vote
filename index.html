@@ -11,8 +11,10 @@ body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;backgr
 header{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px}
 h1{font-size:22px;letter-spacing:1px}
 #total{font-size:13px;color:#b3a8f5}
-.sub{font-size:12px;color:#8f86c9;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center}
+.sub{font-size:12px;color:#8f86c9;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sub .lft{display:flex;gap:6px;align-items:center}
 .sub button{background:none;border:1px solid #4a3f8f;color:#cfc7ff;border-radius:8px;padding:3px 10px;font-size:12px}
+.sub button.on{border-color:#8b7bff;background:#332a6e;color:#fff}
 .addbar{display:flex;gap:8px;margin-bottom:6px}
 .addbar input{flex:1;background:#241c56;border:1px solid #4a3f8f;border-radius:12px;color:#fff;padding:12px 14px;font-size:15px;outline:none}
 .addbar input:focus{border-color:#8b7bff}
@@ -30,53 +32,87 @@ h1{font-size:22px;letter-spacing:1px}
 .mv .n{font-size:17px;font-weight:700;color:#cfc7ff;flex:none;min-width:30px;text-align:right}
 .mv .n small{font-size:10px;color:#8f86c9;display:block;font-weight:400}
 .mv button{flex:none;background:linear-gradient(135deg,#ff5e8f,#ff8f5e);border:0;border-radius:10px;color:#fff;font-size:14px;padding:8px 14px;font-weight:700}
+.mv button.adm{background:#332a6e;border:1px solid #8b7bff;color:#cfc7ff;padding:8px 12px}
 .mv .mine{flex:none;font-size:12px;color:#4ade80;font-weight:600}
 .empty{text-align:center;color:#8f86c9;padding:40px 0;font-size:14px;line-height:1.8}
 .me{margin-top:14px;font-size:11px;color:#6e64a8;text-align:center;line-height:1.7}
+#admbar{display:none;margin-top:10px}
+#admbar button{width:100%;background:#3a1c2e;border:1px solid #ff5e8f;color:#ff8fa8;border-radius:10px;padding:10px;font-size:13px;font-weight:600}
 </style>
 </head>
 <body>
 <header><h1>🎬 电影投票</h1><span id="total"></span></header>
-<div class="sub"><span id="upd"></span><button onclick="loadAll()">🔄 刷新</button></div>
+<div class="sub">
+<div class="lft"><span id="upd"></span></div>
+<div><button onclick="loadAll()">🔄 刷新</button> <button id="admBtn" onclick="tryAdmin()">🔑 管理员</button></div>
+</div>
 <div class="addbar">
 <input id="name" placeholder="想投的电影没有？填这里加上它" maxlength="30">
 <button id="addBtn">＋ 添加</button>
 </div>
 <div id="status"></div>
 <div id="list"><div class="empty">正在加载票数…</div></div>
+<div id="admbar"><button id="admReset">🗑 清零重开（保留电影名单）</button></div>
 <div class="me" id="me"></div>
 <script>
 var NTFY='https://ntfy.sh';
 var CH='movie-vote-hub-2026c';
+var CTL=CH+'-ctl';
 function h32(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return('0000000'+(h>>>0).toString(36)).slice(-7);}
 var DEV=h32([navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.hardwareConcurrency||0,navigator.maxTouchPoints||0].join('|'));
 var IS_MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-var state={movies:[],loaded:false};
+var ADMIN_HASH=h32('mv-admin-2026'+h32('电影投票管理员'));
+var state={movies:[],resetT:0,loaded:false};
 function norm(s){return s.replace(/\s+/g,'').toLowerCase();}
 function st(msg,tone){var e=document.getElementById('status');e.textContent=msg||'';e.className=tone||'';}
 function myLocal(){try{return JSON.parse(localStorage.getItem('mv2_myvote')||'null')}catch(_){return null}}
+function isAdmin(){try{return localStorage.getItem('mv2_admin')===ADMIN_HASH;}catch(_){return false;}}
+function tryAdmin(){
+  if(isAdmin()){localStorage.removeItem('mv2_admin');document.getElementById('admbar').style.display='none';render();st('已退出管理员模式','ok');return;}
+  var p=prompt('请输入管理员密码：');
+  if(p===null)return;
+  if(h32('mv-admin-2026'+p)===ADMIN_HASH){localStorage.setItem('mv2_admin',ADMIN_HASH);document.getElementById('admbar').style.display='block';st('管理员模式已开启 ✓','ok');render();}
+  else st('密码不对','err');
+}
 async function fetchCh(ch){
   var r=await fetch(NTFY+'/'+ch+'/json?poll=1&since=all&x='+Date.now(),{cache:'no-store'});
   if(!r.ok)throw new Error('HTTP '+r.status);
   var txt=(await r.text()).trim();
   return txt?txt.split('\n').map(function(l){try{return JSON.parse(l)}catch(_){return null}}).filter(Boolean):[];
 }
-function aggregate(votes){
+function aggregate(votes,ctl){
+  var resetT=0;
+  (ctl||[]).forEach(function(e){if(e.event!=='message')return;try{var o=JSON.parse(e.message);if(o&&o.reset&&e.time>resetT)resetT=e.time;}catch(_){}});
   var map={};
   function ensure(k,name){if(!map[k])map[k]={name:name,count:0,voters:[]};return map[k];}
   votes.forEach(function(e){
-    if(e.event!=='message')return;
+    if(e.event!=='message'||e.time<=resetT)return;
     try{var o=JSON.parse(e.message);if(!o)return;
       if(o.add&&o.add.trim())ensure(norm(o.add),String(o.add).trim());
       else if(o.m&&String(o.m).trim()){var mv=ensure(norm(o.m),String(o.m).trim());if(mv){mv.count++;if(o.d)mv.voters.push(o.d);}}
     }catch(_){}
   });
-  return Object.keys(map).map(function(k){return map[k];})
-    .sort(function(a,b){return b.count-a.count||a.name.localeCompare(b.name,'zh');});
+  return{resetT:resetT,movies:Object.keys(map).map(function(k){return map[k];})
+    .sort(function(a,b){return b.count-a.count||a.name.localeCompare(b.name,'zh');})};
+}
+async function pub(obj){
+  obj.topic=CH;
+  var lastErr;
+  for(var i=0;i<3;i++){
+    try{
+      var r=await fetch(NTFY+'/'+CH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});
+      if(r.ok)return;
+      lastErr=new Error('HTTP '+r.status);
+    }catch(e){lastErr=e;}
+    await new Promise(function(res){setTimeout(res,800*(i+1));});
+  }
+  throw lastErr||new Error('网络失败');
 }
 async function loadAll(){
   try{
-    state.movies=aggregate(await fetchCh(CH));state.loaded=true;
+    var rv=fetchCh(CH),rc=fetchCh(CTL).catch(function(){return[];});
+    var agg=aggregate(await rv,await rc);
+    state.movies=agg.movies;state.resetT=agg.resetT;state.loaded=true;
     try{localStorage.setItem('mv2_cache',JSON.stringify({t:Date.now(),movies:state.movies}));}catch(_){}
     render();
   }catch(err){
@@ -93,8 +129,10 @@ function render(){
   var L=document.getElementById('list'),tv=0;
   state.movies.forEach(function(m){tv+=m.count;});
   document.getElementById('total').textContent='共 '+tv+' 票';
-  var meEl=document.getElementById('me');
-  meEl.textContent=(IS_MOBILE?'📱 手机（一台一票）':'💻 电脑（不限次数）')+' · 设备号 '+DEV;
+  document.getElementById('me').textContent=(IS_MOBILE?'📱 手机（一台一票）':'💻 电脑（不限次数）')+' · 设备号 '+DEV;
+  document.getElementById('admBtn').className=isAdmin()?'on':'';
+  var adm=isAdmin();
+  document.getElementById('admbar').style.display=adm?'block':'none';
   var mine=myLocal();
   if(!state.movies.length){L.innerHTML='<div class="empty">🎬 还没有电影<br>在上方填入第一部电影，大家就能开始投票</div>';document.getElementById('upd').textContent='';return;}
   var max=state.movies[0].count||1;
@@ -103,7 +141,8 @@ function render(){
     var votedMobile=IS_MOBILE&&m.voters.indexOf(DEV)>=0;
     var isMine=mine&&norm(mine.m)===norm(m.name);
     var btn;
-    if(mine)btn=isMine?'<span class="mine">我投的 ✓</span>':'';
+    if(adm)btn='<button class="adm" data-adm="'+encodeURIComponent(m.name)+'">＋1</button>';
+    else if(mine)btn=isMine?'<span class="mine">我投的 ✓</span>':'';
     else if(votedMobile)btn='<span class="mine">已投过</span>';
     else btn='<button data-m="'+encodeURIComponent(m.name)+'">投一票</button>';
     return '<div class="mv'+(i<3&&m.count>0?' top':'')+'">'
@@ -113,14 +152,10 @@ function render(){
       +'<div class="n">'+m.count+'<small>票</small></div>'+btn+'</div>';
   }).join('');
   document.getElementById('upd').textContent='更新于 '+new Date().toLocaleTimeString('zh',{hour12:false});
-  if(mine)st('你已投给《'+mine.m+'》'+(IS_MOBILE?'':'，电脑可以继续投其他电影'),'ok');
+  if(adm)st('管理员模式：点每行的「＋1」加票','ok');
+  else if(mine)st('你已投给《'+mine.m+'》'+(IS_MOBILE?'':'，电脑可以继续投其他电影'),'ok');
 }
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-async function pub(obj){
-  obj.topic=CH;
-  var r=await fetch(NTFY+'/'+CH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});
-  if(!r.ok)throw new Error('HTTP '+r.status);
-}
 document.getElementById('addBtn').onclick=async function(){
   var inp=document.getElementById('name'),v=inp.value.trim();
   if(!v){st('先输入电影名','warn');return;}
@@ -132,7 +167,29 @@ document.getElementById('addBtn').onclick=async function(){
   }catch(e){st('添加失败：'+e.message+'，请重试','err');}
   this.disabled=false;
 };
+document.getElementById('admReset').onclick=async function(){
+  if(!isAdmin())return;
+  if(!confirm('确定清零所有票数、重新开始？（电影名单保留，所有票作废）'))return;
+  this.disabled=true;st('正在清零…');
+  try{
+    await pub({reset:1,topic:CTL,_ctl:1});
+    try{localStorage.removeItem('mv2_myvote');}catch(_){}
+    st('已清零，重新开始 ✓','ok');await loadAll();
+  }catch(e){st('清零失败：'+e.message,'err');}
+  this.disabled=false;
+};
 document.getElementById('list').addEventListener('click',async function(ev){
+  var ab=ev.target.closest('button[data-adm]');
+  if(ab){
+    if(!isAdmin())return;
+    var nm=decodeURIComponent(ab.getAttribute('data-adm'));
+    ab.disabled=true;st('正在加票…');
+    try{
+      await pub({m:nm,d:'__admin__'+DEV,t:Date.now()});
+      st('《'+nm+'》+1 成功 ✓','ok');await loadAll();
+    }catch(e){st('加票失败：'+e.message+'，请重试','err');ab.disabled=false;}
+    return;
+  }
   var b=ev.target.closest('button[data-m]');if(!b)return;
   var name=decodeURIComponent(b.getAttribute('data-m'));
   if(IS_MOBILE){
@@ -150,6 +207,7 @@ document.getElementById('list').addEventListener('click',async function(ev){
 });
 setInterval(loadAll,12000);
 document.addEventListener('visibilitychange',function(){if(!document.hidden)loadAll();});
+if(isAdmin())document.getElementById('admbar').style.display='block';
 loadAll();
 </script>
 </body>
