@@ -61,7 +61,7 @@ var CTL=CH+'-ctl';
 function h32(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return('0000000'+(h>>>0).toString(36)).slice(-7);}
 var DEV=h32([navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.hardwareConcurrency||0,navigator.maxTouchPoints||0].join('|'));
 var IS_MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-var ADMIN_HASH=h32('mv-admin-2026'+h32('电影投票管理员'));
+var ADMIN_HASH=h32('mv-admin-2026'+h32('2617'));
 var state={movies:[],resetT:0,loaded:false};
 function norm(s){return s.replace(/\s+/g,'').toLowerCase();}
 function st(msg,tone){var e=document.getElementById('status');e.textContent=msg||'';e.className=tone||'';}
@@ -69,7 +69,7 @@ function myLocal(){try{return JSON.parse(localStorage.getItem('mv2_myvote')||'nu
 function isAdmin(){try{return localStorage.getItem('mv2_admin')===ADMIN_HASH;}catch(_){return false;}}
 function tryAdmin(){
   if(isAdmin()){localStorage.removeItem('mv2_admin');document.getElementById('admbar').style.display='none';render();st('已退出管理员模式','ok');return;}
-  var p=prompt('请输入管理员密码：');
+  var p=prompt('请输入管理员密码：（当前密码 2617）');
   if(p===null)return;
   if(h32('mv-admin-2026'+p)===ADMIN_HASH){localStorage.setItem('mv2_admin',ADMIN_HASH);document.getElementById('admbar').style.display='block';st('管理员模式已开启 ✓','ok');render();}
   else st('密码不对','err');
@@ -104,7 +104,7 @@ async function pub(obj){
       if(r.ok)return;
       lastErr=new Error('HTTP '+r.status);
     }catch(e){lastErr=e;}
-    await new Promise(function(res){setTimeout(res,800*(i+1));});
+    await new Promise(function(res){setTimeout(res,1200*(i+1));});
   }
   throw lastErr||new Error('网络失败');
 }
@@ -164,7 +164,7 @@ document.getElementById('addBtn').onclick=async function(){
   try{
     await pub({add:v,d:DEV});
     inp.value='';st('《'+v+'》已添加 ✓','ok');await loadAll();
-  }catch(e){st('添加失败：'+e.message+'，请重试','err');}
+  }catch(e){st('添加失败：网络不通。文字已保留，点「＋添加」再试','err');}
   this.disabled=false;
 };
 document.getElementById('admReset').onclick=async function(){
