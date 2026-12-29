@@ -12,7 +12,6 @@ header{display:flex;align-items:baseline;justify-content:space-between;margin-bo
 h1{font-size:22px;letter-spacing:1px}
 #total{font-size:13px;color:#b3a8f5}
 .sub{font-size:12px;color:#8f86c9;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
-.sub .lft{display:flex;gap:6px;align-items:center}
 .sub button{background:none;border:1px solid #4a3f8f;color:#cfc7ff;border-radius:8px;padding:3px 10px;font-size:12px}
 .sub button.on{border-color:#8b7bff;background:#332a6e;color:#fff}
 .addbar{display:flex;gap:8px;margin-bottom:6px}
@@ -45,8 +44,8 @@ h1{font-size:22px;letter-spacing:1px}
 <body>
 <header><h1>🎬 电影投票</h1><span id="total"></span></header>
 <div class="sub">
-  <div class="lft"><span id="upd"></span></div>
-  <div><button onclick="loadAll()">🔄 刷新</button> <button id="admBtn" onclick="tryAdmin()">🔑 管理员</button></div>
+  <span id="upd"></span>
+  <div><button onclick="loadAll(true)">🔄 刷新</button> <button id="admBtn" onclick="tryAdmin()">🔑 管理员</button></div>
 </div>
 <div class="addbar">
   <input id="name" placeholder="想投的电影没有？填这里加上它" maxlength="30">
@@ -57,30 +56,36 @@ h1{font-size:22px;letter-spacing:1px}
 <div id="admbar"><button id="admReset">🗑 清零重开（保留电影名单）</button></div>
 <div class="me" id="me"></div>
 <script>
-var SERVERS=['https://ntfy.sh','https://ntfy.mzte.de'];
-var CH='movie-vote-hub-2026d';
-var CTL=CH+'-ctl';
+var STORE='https://api.restful-api.dev/objects/ff808181a2289a8e01a2c0dfa27b74b5';
 var ADMIN_SALT='movie-vote-admin-v1:';
 var ADMIN_HASH='8963c4d634ddce85ffff5a410a149e1e71808e2b873c2c4ca468b2102dbd2210';
+var POLL_MS=6000;
+
 function h32(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return('0000000'+(h>>>0).toString(36)).slice(-7);}
 var DEV=h32([navigator.userAgent,screen.width+'x'+screen.height,screen.colorDepth,navigator.hardwareConcurrency||0,navigator.maxTouchPoints||0].join('|'));
 var IS_MOBILE=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+var events=[];      // 服务端事件（含本地乐观事件）
+var ctlEvents=[];
+var pending=[];     // 尚未确认写入的事件
 var state={movies:[],resetT:0,loaded:false};
-var lastReset=0;
-try{lastReset=parseFloat(localStorage.getItem('mv2_lastreset')||'0')||0;}catch(_){}
-function norm(s){return s.replace(/\s+/g,'').toLowerCase();}
+var seenUid={};
+var pollTimer=null,writing=null;
+
+function norm(s){return String(s).replace(/\s+/g,'').toLowerCase();}
 function st(msg,tone){var e=document.getElementById('status');e.textContent=msg||'';e.className=tone||'';}
-function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function uid(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);}
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+function isAdmin(){try{return localStorage.getItem('mv3_admin')===ADMIN_HASH;}catch(_){return false;}}
+
 async function sha256hex(s){
   var buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
   return Array.prototype.map.call(new Uint8Array(buf),function(b){return('0'+b.toString(16)).slice(-2);}).join('');
 }
-function isAdmin(){try{return localStorage.getItem('mv2_admin')===ADMIN_HASH;}catch(_){return false;}}
 async function tryAdmin(){
   if(isAdmin()){
-    try{localStorage.removeItem('mv2_admin');}catch(_){}
+    try{localStorage.removeItem('mv3_admin');}catch(_){}
     document.getElementById('admbar').style.display='none';
     render();st('已退出管理员模式','ok');return;
   }
@@ -89,104 +94,48 @@ async function tryAdmin(){
   try{
     var h=await sha256hex(ADMIN_SALT+p);
     if(h===ADMIN_HASH){
-      try{localStorage.setItem('mv2_admin',ADMIN_HASH);}catch(_){}
+      try{localStorage.setItem('mv3_admin',ADMIN_HASH);}catch(_){}
       document.getElementById('admbar').style.display='block';
       st('管理员模式已开启 ✓','ok');render();
     }else st('密码不对','err');
-  }catch(e){st('浏览器不支持本地校验，请刷新页面重试','err');}
+  }catch(e){st('浏览器不支持本地校验，请换浏览器重试','err');}
 }
+
 function myVote(){
   try{
-    var m=JSON.parse(localStorage.getItem('mv2_myvote')||'null');
+    var m=JSON.parse(localStorage.getItem('mv3_myvote')||'null');
     if(!m)return null;
     if(m.t&&state.resetT&&m.t<state.resetT)return null;
     return m;
   }catch(_){return null;}
 }
 function handleReset(resetT){
-  if(resetT>lastReset){
-    try{
-      localStorage.removeItem('mv2_myvote');
-      localStorage.setItem('mv2_lastreset',String(resetT));
-    }catch(_){}
-    lastReset=resetT;
+  var last=0;
+  try{last=parseFloat(localStorage.getItem('mv3_lastreset')||'0')||0;}catch(_){}
+  if(resetT>last){
+    try{localStorage.removeItem('mv3_myvote');localStorage.setItem('mv3_lastreset',String(resetT));}catch(_){}
   }
 }
-async function fetchJSON(server,ch){
-  var ctl=new AbortController();
-  var to=setTimeout(function(){ctl.abort();},7000);
-  try{
-    var r=await fetch(server+'/'+ch+'/json?poll=1&since=all&x='+Date.now(),{cache:'no-store',signal:ctl.signal});
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    var txt=(await r.text()).trim();
-    if(!txt)return [];
-    return txt.split('\n').map(function(l){try{return JSON.parse(l);}catch(_){return null;}}).filter(Boolean);
-  }finally{clearTimeout(to);}
-}
-async function fetchAll(ch){
-  var rs=await Promise.all(SERVERS.map(function(s){
-    return fetchJSON(s,ch).then(function(evs){return{ok:true,events:evs};},function(e){return{ok:false,error:e};});
-  }));
-  var ok=rs.filter(function(r){return r.ok;});
-  if(!ok.length)throw new Error((rs[0]&&rs[0].error&&rs[0].error.message)||'网络失败');
-  var all=[];
-  ok.forEach(function(r){all=all.concat(r.events);});
-  return all;
-}
-async function tryPost(server,ch,body){
-  var ctl=new AbortController();
-  var to=setTimeout(function(){ctl.abort();},7000);
-  try{
-    var r=await fetch(server+'/'+ch,{method:'POST',headers:{'Content-Type':'text/plain'},body:body,signal:ctl.signal});
-    return r.ok;
-  }catch(_){return false;}
-  finally{clearTimeout(to);}
-}
-async function pubTo(ch,obj){
-  if(!obj.uid)obj.uid=uid();
-  if(!obj.t)obj.t=Date.now();
-  var body=JSON.stringify(obj);
-  var done=false;
-  return new Promise(function(resolve,reject){
-    var left=SERVERS.length;
-    SERVERS.forEach(function(server){
-      (async function(){
-        var ok=false;
-        for(var i=0;i<2;i++){
-          if(await tryPost(server,ch,body)){ok=true;break;}
-          await sleep(600);
-        }
-        left--;
-        if(ok){if(!done){done=true;resolve();}}
-        else if(left===0&&!done){reject(new Error('网络不通，请稍后再试'));}
-      })().catch(function(){
-        left--;
-        if(left===0&&!done)reject(new Error('网络不通，请稍后再试'));
-      });
-    });
-  });
-}
-function when(e,o){return(o&&typeof o.t==='number'&&o.t>0)?o.t:e.time*1000;}
-function aggregate(votes,ctl){
+
+function when(e){return(e&&typeof e.t==='number'&&e.t>0)?e.t:0;}
+
+function aggregate(evs,ctls){
   var resetT=0,delT={};
-  (ctl||[]).forEach(function(e){
-    if(e.event!=='message')return;
-    var o;try{o=JSON.parse(e.message);}catch(_){return;}
-    if(!o||typeof o!=='object')return;
-    var t=when(e,o);
+  (ctls||[]).forEach(function(o){
+    if(!o)return;
+    var t=when(o);
     if(o.reset&&t>resetT)resetT=t;
     if(o.del&&String(o.del).trim()){
       var k=norm(o.del);
       if(!delT[k]||t>delT[k])delT[k]=t;
     }
   });
-  var seen={},adds=[],votesBy={};
-  votes.forEach(function(e){
-    if(e.event!=='message')return;
-    var o;try{o=JSON.parse(e.message);}catch(_){return;}
-    if(!o||typeof o!=='object')return;
-    if(o.uid){if(seen[o.uid])return;seen[o.uid]=1;}
-    var t=when(e,o);
+  var adds=[],votesBy={},seen={};
+  (evs||[]).forEach(function(o){
+    if(!o||!o.uid)return;
+    if(seen[o.uid])return;
+    seen[o.uid]=1;
+    var t=when(o);
     if(o.add&&String(o.add).trim()){
       adds.push({k:norm(o.add),name:String(o.add).trim(),t:t});
     }else if(o.m&&String(o.m).trim()){
@@ -203,10 +152,10 @@ function aggregate(votes,ctl){
   });
   var movies=[];
   Object.keys(starts).forEach(function(k){
-    var st=starts[k],arr=votesBy[k]||[],mv={name:st.name,count:0,voters:[]};
+    var s=starts[k],arr=votesBy[k]||[],mv={name:s.name,count:0,voters:[]};
     arr.forEach(function(v){
       if(v.t<=resetT)return;
-      if(v.t<st.t)return;
+      if(v.t<s.t)return;
       mv.count++;
       if(v.d)mv.voters.push(v.d);
     });
@@ -215,32 +164,116 @@ function aggregate(votes,ctl){
   movies.sort(function(a,b){return b.count-a.count||a.name.localeCompare(b.name,'zh');});
   return{resetT:resetT,movies:movies};
 }
-async function loadAll(){
+
+/* ---------- 与服务器同步 ---------- */
+async function apiGet(){
+  var r=await fetch(STORE+'?x='+Date.now(),{cache:'no-store'});
+  if(!r.ok)throw new Error('读取失败 HTTP '+r.status);
+  return await r.json();
+}
+async function apiPut(data){
+  var r=await fetch(STORE,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'movie-vote',data:data})});
+  if(!r.ok)throw new Error('写入失败 HTTP '+r.status);
+  return await r.json();
+}
+
+function absorb(remote){
+  var rEvents=(remote&&remote.events)||[];
+  var rCtl=(remote&&remote.ctl)||[];
+  var seen={};
+  // 保留本地待写入事件，其它与服务端对齐
+  var locals=pending.slice();
+  events=rEvents.slice();
+  ctlEvents=rCtl.slice();
+  events.forEach(function(o){if(o&&o.uid)seen['e'+o.uid]=1;});
+  ctlEvents.forEach(function(o){if(o&&o.uid)seen['c'+o.uid]=1;});
+  locals.forEach(function(p){
+    var key=(p.__ctl?'c':'e')+p.uid;
+    if(seen[key])return;
+    if(p.__ctl)ctlEvents.push(p); else events.push(p);
+  });
+}
+
+function refreshState(){
+  var agg=aggregate(events,ctlEvents);
+  state.movies=agg.movies;state.resetT=agg.resetT;state.loaded=true;
+  handleReset(agg.resetT);
   try{
-    var res=await Promise.all([fetchAll(CH),fetchAll(CTL).catch(function(){return[];})]);
-    var agg=aggregate(res[0],res[1]);
-    state.movies=agg.movies;state.resetT=agg.resetT;state.loaded=true;
-    handleReset(agg.resetT);
-    try{
-      var mv=myVote();
-      if(mv&&!state.movies.some(function(m){return norm(m.name)===norm(mv.m);}))localStorage.removeItem('mv2_myvote');
-    }catch(_){}
-    try{localStorage.setItem('mv2_cache',JSON.stringify({t:Date.now(),movies:state.movies,resetT:state.resetT}));}catch(_){}
-    render();
-  }catch(err){
-    if(!state.loaded){
-      try{
-        var c=JSON.parse(localStorage.getItem('mv2_cache')||'null');
-        if(c&&Date.now()-c.t<120000){
-          state.movies=c.movies||[];state.resetT=c.resetT||0;state.loaded=true;render();
-          st('网络不稳，显示的是缓存票数','warn');return;
-        }
-      }catch(_){}
-    }
-    st('加载失败：'+err.message+'，稍后自动重试','err');
-    setTimeout(loadAll,5000);
+    var mv=myVote();
+    if(mv&&!state.movies.some(function(m){return norm(m.name)===norm(mv.m);}))localStorage.removeItem('mv3_myvote');
+    localStorage.setItem('mv3_cache',JSON.stringify({t:Date.now(),movies:state.movies,resetT:state.resetT}));
+  }catch(_){}
+  render();
+}
+
+async function loadAll(manual){
+  if(manual===true)st('刷新中…');
+  try{
+    var d=await apiGet();
+    absorb(d.data||{});
+    refreshState();
+    if(manual===true)st('已刷新 ✓','ok');
+    return true;
+  }catch(e){
+    if(manual===true)st('刷新失败：'+e.message,'err');
+    else if(!state.loaded)st('加载失败：'+e.message+'，正在重试…','err');
+    return false;
   }
 }
+
+/* 写入：先本地生效（乐观），再推送；失败保留待重试 */
+async function publish(obj,isCtl){
+  obj.uid=obj.uid||uid();
+  obj.t=obj.t||Date.now();
+  var rec=JSON.parse(JSON.stringify(obj));
+  if(isCtl)rec.__ctl=true;
+  pending.push(rec);
+  if(isCtl)ctlEvents.push(rec); else events.push(rec);
+  refreshState();
+  await flush();
+}
+
+function mergeForWrite(remote,pendingList){
+  var out={events:((remote&&remote.events)||[]).slice(),ctl:((remote&&remote.ctl)||[]).slice()};
+  var have={};
+  out.events.forEach(function(o){if(o&&o.uid)have['e'+o.uid]=1;});
+  out.ctl.forEach(function(o){if(o&&o.uid)have['c'+o.uid]=1;});
+  pendingList.forEach(function(p){
+    var key=(p.__ctl?'c':'e')+p.uid;
+    if(have[key])return;
+    have[key]=1;
+    var clean=JSON.parse(JSON.stringify(p));
+    delete clean.__ctl;
+    if(p.__ctl)out.ctl.push(clean); else out.events.push(clean);
+  });
+  return out;
+}
+
+async function flush(){
+  if(writing)return writing;
+  writing=(async function(){
+    var ok=true;
+    for(var i=0;i<3&&pending.length;i++){
+      try{
+        var cur=await apiGet();
+        var merged=mergeForWrite(cur.data||{},pending);
+        await apiPut(merged);
+        pending=[];
+        events=merged.events;ctlEvents=merged.ctl;
+        refreshState();
+        ok=true;
+        break;
+      }catch(e){
+        ok=false;
+        await sleep(600);
+      }
+    }
+    return ok;
+  })();
+  try{return await writing;}finally{writing=null;}
+}
+
+/* ---------- 界面 ---------- */
 function render(){
   var L=document.getElementById('list'),tv=0;
   state.movies.forEach(function(m){tv+=m.count;});
@@ -250,7 +283,11 @@ function render(){
   document.getElementById('admBtn').className=adm?'on':'';
   document.getElementById('admbar').style.display=adm?'block':'none';
   var mine=myVote();
-  if(!state.movies.length){L.innerHTML='<div class="empty">🎬 还没有电影<br>在上方填入第一部电影，大家就能开始投票</div>';document.getElementById('upd').textContent='';return;}
+  if(!state.movies.length){
+    L.innerHTML='<div class="empty">🎬 还没有电影<br>在上方填入第一部电影，大家就能开始投票</div>';
+    document.getElementById('upd').textContent=state.loaded?'':'';
+    return;
+  }
   var max=state.movies[0].count||1;
   var medal=['🥇','🥈','🥉'];
   var mobileVoted=IS_MOBILE&&state.movies.some(function(m){return m.voters.indexOf(DEV)>=0;});
@@ -276,28 +313,31 @@ function render(){
   if(adm)st('管理员模式：点「＋1」加票，点「✕」删除电影','ok');
   else if(IS_MOBILE&&(mine||mobileVoted))st('这台手机已投票，换台手机才能再投','ok');
 }
+
 document.getElementById('addBtn').onclick=async function(){
   var inp=document.getElementById('name'),v=inp.value.trim();
   if(!v){st('先输入电影名','warn');return;}
   if(state.movies.some(function(m){return norm(m.name)===norm(v);})){st('已经有《'+v+'》了，直接点它投票','warn');return;}
   this.disabled=true;st('正在添加…');
   try{
-    await pubTo(CH,{add:v,d:DEV});
-    inp.value='';st('《'+v+'》已添加 ✓','ok');await loadAll();
+    await publish({add:v,d:DEV},false);
+    inp.value='';st('《'+v+'》已添加 ✓','ok');
   }catch(e){st('添加失败：'+e.message,'err');}
   this.disabled=false;
 };
+
 document.getElementById('admReset').onclick=async function(){
   if(!isAdmin())return;
   if(!confirm('确定清零所有票数、重新开始？（电影名单保留，所有票作废）'))return;
   this.disabled=true;st('正在清零…');
   try{
-    await pubTo(CTL,{reset:1});
-    try{localStorage.removeItem('mv2_myvote');}catch(_){}
-    st('已清零，重新开始 ✓','ok');await loadAll();
+    await publish({reset:1},true);
+    try{localStorage.removeItem('mv3_myvote');}catch(_){}
+    st('已清零，重新开始 ✓','ok');
   }catch(e){st('清零失败：'+e.message,'err');}
   this.disabled=false;
 };
+
 document.getElementById('list').addEventListener('click',async function(ev){
   var db=ev.target.closest('button[data-del]');
   if(db){
@@ -306,8 +346,8 @@ document.getElementById('list').addEventListener('click',async function(ev){
     if(!confirm('确定删除电影《'+dn+'》？它下面的票也会一起清掉'))return;
     db.disabled=true;st('正在删除…');
     try{
-      await pubTo(CTL,{del:dn,name:dn});
-      st('已删除《'+dn+'》','ok');await loadAll();
+      await publish({del:dn,name:dn},true);
+      st('已删除《'+dn+'》','ok');
     }catch(e){st('删除失败：'+e.message,'err');db.disabled=false;}
     return;
   }
@@ -317,8 +357,8 @@ document.getElementById('list').addEventListener('click',async function(ev){
     var nm=decodeURIComponent(ab.getAttribute('data-adm'));
     ab.disabled=true;st('正在加票…');
     try{
-      await pubTo(CH,{m:nm,d:'__admin__'+DEV,t:Date.now()});
-      st('《'+nm+'》+1 成功 ✓','ok');await loadAll();
+      await publish({m:nm,d:'__admin__'+DEV},false);
+      st('《'+nm+'》+1 成功 ✓','ok');
     }catch(e){st('加票失败：'+e.message,'err');ab.disabled=false;}
     return;
   }
@@ -331,17 +371,39 @@ document.getElementById('list').addEventListener('click',async function(ev){
     if(!confirm('手机只有一票，确定投给《'+name+'》？'))return;
   }
   b.disabled=true;st('正在投票…');
+  var voteT=Date.now();
   try{
-    var obj={m:name,d:DEV,t:Date.now()};
-    await pubTo(CH,obj);
-    if(IS_MOBILE){try{localStorage.setItem('mv2_myvote',JSON.stringify({m:name,t:obj.t}));}catch(_){}}
-    st('投票成功 🎉'+(IS_MOBILE?'':'，电脑可继续投'),'ok');await loadAll();
-  }catch(e){st('投票失败：'+e.message,'err');b.disabled=false;}
+    if(IS_MOBILE)localStorage.setItem('mv3_myvote',JSON.stringify({m:name,t:voteT}));
+    await publish({m:name,d:DEV,t:voteT},false);
+    st('投票成功 🎉'+(IS_MOBILE?'':'，电脑可继续投'),'ok');
+  }catch(e){
+    if(IS_MOBILE){try{localStorage.removeItem('mv3_myvote');}catch(_){}}
+    st('投票失败：'+e.message,'err');b.disabled=false;
+  }
 });
+
+function restoreCache(){
+  try{
+    var c=JSON.parse(localStorage.getItem('mv3_cache')||'null');
+    if(c&&c.movies&&c.movies.length){
+      state.movies=c.movies;state.resetT=c.resetT||0;state.loaded=true;
+      render();
+      document.getElementById('upd').textContent='显示缓存，正在更新…';
+    }
+  }catch(_){}
+}
+function startPoll(){
+  if(pollTimer)clearInterval(pollTimer);
+  pollTimer=setInterval(function(){loadAll(false);},POLL_MS);
+}
+document.addEventListener('visibilitychange',function(){
+  if(!document.hidden)loadAll(false);
+});
+
 if(isAdmin())document.getElementById('admbar').style.display='block';
-loadAll();
-setInterval(loadAll,15000);
-document.addEventListener('visibilitychange',function(){if(!document.hidden)loadAll();});
+restoreCache();
+loadAll(false);
+startPoll();
 </script>
 </body>
 </html>
