@@ -33,6 +33,14 @@ h1{font-size:23px;font-weight:800;letter-spacing:.5px;line-height:1.2}
 .addbar button:hover{filter:brightness(1.08)}
 .addbar button:active{transform:scale(.96)}
 .addbar button:disabled{opacity:.55}
+#suggest{display:none;margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,.08);max-height:320px;overflow-y:auto}
+#suggest.on{display:block}
+.sug{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;cursor:pointer;transition:background .15s}
+.sug:hover,.sug:active{background:rgba(255,255,255,.07)}
+.sug .st{flex:1;min-width:0;font-size:14.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sug .sm{flex:none;font-size:11px;color:#9b92d1;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sug .src{flex:none;font-size:9.5px;font-weight:700;padding:2px 6px;border-radius:6px;background:rgba(124,92,255,.22);color:#cfc7ff}
+.sug-none{padding:12px;text-align:center;font-size:12.5px;color:#9b92d1}
 #status{text-align:center;font-size:12.5px;min-height:20px;margin:8px 0;font-weight:500;transition:color .2s}
 #status.warn{color:#ffc061}#status.err{color:#ff7b8f}#status.ok{color:#5ee6a8}
 #list{display:flex;flex-direction:column;gap:10px}
@@ -83,9 +91,10 @@ h1{font-size:23px;font-weight:800;letter-spacing:.5px;line-height:1.2}
 </div>
 <div class="addcard">
   <div class="addbar">
-    <input id="name" placeholder="想投的电影没有？填这里加上它" maxlength="30" autocomplete="off">
+    <input id="name" placeholder="输入电影名，或输入关键词搜索" maxlength="30" autocomplete="off">
     <button id="addBtn">＋ 添加</button>
   </div>
+  <div id="suggest"></div>
 </div>
 <div id="status"></div>
 <div id="list"><div class="empty">🎬<br>正在加载票数…</div></div>
@@ -138,6 +147,155 @@ async function tryAdmin(){
     }else st('密码不对','err');
   }catch(e){st('浏览器不支持本地校验，请换浏览器重试','err');}
 }
+
+/* ---------- 电影识别与关键词搜索 ---------- */
+var MOVIE_DB=null;
+var suggestList=[], wikiPending=false, sugTimer=null, wdSeq=0;
+var selectedMovie=null;
+var FILM_RE=/(电影|電影|影片|film|movie|紀錄片|纪录片|短片|特攝|特摄)/i;
+
+function movNorm(s){
+  return String(s||'').toLowerCase().replace(/[\s\u3000·•:：\-—–_,，.。!！?？'"“”‘’()（）\[\]【】《》<>\/\\]/g,'');
+}
+async function loadMovies(){
+  try{
+    var r=await fetch('movies.json?x='+Date.now(),{cache:'no-store'});
+    if(!r.ok)return;
+    var d=await r.json();
+    if(Array.isArray(d))MOVIE_DB=d;
+  }catch(_){}
+}
+function searchLocal(q){
+  if(!MOVIE_DB||!MOVIE_DB.length)return [];
+  var n=movNorm(q); if(!n)return [];
+  var out=[];
+  for(var i=0;i<MOVIE_DB.length;i++){
+    var m=MOVIE_DB[i],t=movNorm(m.t),idx=t.indexOf(n);
+    if(idx<0)continue;
+    out.push({
+      t:m.t,
+      meta:m.r?('评分 '+m.r):'',
+      src:'豆瓣',
+      score:t===n?-1:(idx===0?0:2),
+      r:parseFloat(m.r)||0
+    });
+  }
+  out.sort(function(a,b){return (a.score-b.score)||(b.r-a.r);});
+  return out.slice(0,8);
+}
+async function searchWiki(q){
+  var ctl=new AbortController(),to=setTimeout(function(){ctl.abort();},7000);
+  try{
+    var url='https://www.wikidata.org/w/api.php?action=wbsearchentities&search='+encodeURIComponent(q)
+      +'&language=zh&uselang=zh&type=item&limit=10&format=json&origin=*';
+    var r=await fetch(url,{cache:'no-store',signal:ctl.signal});
+    if(!r.ok)return [];
+    var d=await r.json();
+    var out=[];
+    (d.search||[]).forEach(function(s){
+      var desc=s.description||'';
+      if(!FILM_RE.test(desc))return;
+      var label=String(s.label||(s.match&&s.match.text)||'').trim();
+      if(!label)return;
+      var names=[label];
+      if(s.match&&s.match.text)names.push(s.match.text);
+      (s.aliases||[]).forEach(function(a){names.push(a);});
+      var year=(desc.match(/(19|20)\d{2}/)||[])[0]||'';
+      out.push({
+        t:label,
+        meta:(year?year+' · ':'')+desc,
+        src:'维基',
+        names:names,
+        score:movNorm(label)===movNorm(q)?-1:1,
+        r:0
+      });
+    });
+    return out;
+  }catch(_){return [];}
+  finally{clearTimeout(to);}
+}
+function mergeSuggest(more){
+  var have={};
+  suggestList.forEach(function(s){have[movNorm(s.t)]=1;});
+  (more||[]).forEach(function(s){
+    var k=movNorm(s.t);
+    if(have[k])return;
+    have[k]=1;suggestList.push(s);
+  });
+  suggestList.sort(function(a,b){return (a.score-b.score)||(b.r-a.r);});
+  suggestList=suggestList.slice(0,8);
+}
+function hideSuggest(){
+  var box=document.getElementById('suggest');
+  if(box)box.classList.remove('on');
+}
+function renderSuggest(){
+  var box=document.getElementById('suggest');
+  if(!suggestList.length){
+    box.innerHTML='<div class="sug-none">'+(wikiPending?'正在搜索相关电影…':'没有找到相关电影，换个关键词试试')+'</div>';
+    box.classList.add('on');
+    return;
+  }
+  box.innerHTML=suggestList.map(function(s){
+    return '<div class="sug" data-t="'+encodeURIComponent(s.t)+'">'
+      +'<span class="st">'+esc(s.t)+'</span>'
+      +'<span class="sm">'+esc(s.meta||'')+'</span>'
+      +'<span class="src">'+esc(s.src)+'</span></div>';
+  }).join('');
+  box.classList.add('on');
+}
+function onInputChange(){
+  selectedMovie=null;
+  var inp=document.getElementById('name');
+  var v=inp.value.trim();
+  if(!v){hideSuggest();return;}
+  suggestList=searchLocal(v).slice();
+  wikiPending=true;
+  renderSuggest();
+  clearTimeout(sugTimer);
+  sugTimer=setTimeout(async function(){
+    var wd=await searchWiki(v);
+    if(document.getElementById('name').value.trim()!==v)return;
+    wikiPending=false;
+    mergeSuggest(wd);
+    renderSuggest();
+  },300);
+}
+async function resolveMovie(name){
+  var n=movNorm(name);
+  if(MOVIE_DB){
+    for(var i=0;i<MOVIE_DB.length;i++){
+      if(movNorm(MOVIE_DB[i].t)===n)return {t:MOVIE_DB[i].t,src:'db'};
+    }
+  }
+  if(selectedMovie&&movNorm(selectedMovie.t)===n)return {t:selectedMovie.t,src:selectedMovie.src};
+  var res=await searchWiki(name);
+  for(var j=0;j<res.length;j++){
+    var names=res[j].names||[res[j].t];
+    for(var k=0;k<names.length;k++){
+      if(movNorm(names[k])===n)return {t:res[j].t,src:'wd'};
+    }
+  }
+  return null;
+}
+document.getElementById('name').addEventListener('input',onInputChange);
+document.getElementById('name').addEventListener('keydown',function(e){
+  if(e.key==='Enter'){e.preventDefault();document.getElementById('addBtn').click();}
+});
+document.getElementById('suggest').addEventListener('click',function(ev){
+  var el=ev.target.closest('.sug');
+  if(!el)return;
+  var t=decodeURIComponent(el.getAttribute('data-t'));
+  var item=null;
+  for(var i=0;i<suggestList.length;i++){if(suggestList[i].t===t){item=suggestList[i];break;}}
+  selectedMovie=item||{t:t};
+  document.getElementById('name').value=t;
+  hideSuggest();
+  st('已选中《'+t+'》，点「添加」上榜','ok');
+});
+document.addEventListener('click',function(ev){
+  if(!ev.target.closest('.addcard'))hideSuggest();
+});
 
 function myVote(){
   try{
@@ -383,10 +541,20 @@ document.getElementById('addBtn').onclick=async function(){
   var inp=document.getElementById('name'),v=inp.value.trim();
   if(!v){st('先输入电影名','warn');return;}
   if(state.movies.some(function(m){return norm(m.name)===norm(v);})){st('已经有《'+v+'》了，直接点它投票','warn');return;}
-  this.disabled=true;st('正在添加…');
+  this.disabled=true;st('正在识别电影…');
+  var found=null;
+  try{found=await resolveMovie(v);}catch(_){}
+  if(!found){
+    st('没找到这部电影，请检查片名或从搜索建议里选择','err');
+    this.disabled=false;
+    return;
+  }
+  v=found.t;
+  if(state.movies.some(function(m){return norm(m.name)===norm(v);})){st('已经有《'+v+'》了，直接点它投票','warn');this.disabled=false;return;}
+  st('正在添加…');
   try{
     await publish({add:v,d:DEV},false);
-    inp.value='';st('《'+v+'》已添加 ✓','ok');
+    inp.value='';selectedMovie=null;hideSuggest();st('《'+v+'》已添加 ✓','ok');
   }catch(e){st('添加失败：'+e.message,'err');}
   this.disabled=false;
 };
@@ -467,6 +635,7 @@ document.addEventListener('visibilitychange',function(){
 
 if(isAdmin())document.getElementById('admbar').style.display='block';
 restoreCache();
+loadMovies();
 loadAll(false);
 startPoll();
 </script>
