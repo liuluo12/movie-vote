@@ -295,6 +295,8 @@ function searchDouban(q){
       items.forEach(function(it){
         var t=it&&it.target;
         if(!t||!t.title)return;
+        var uri=String(t.uri||'');
+        if(uri&&!/\/movie\//.test(uri))return;
         var rv=(t.rating&&typeof t.rating.value==='number')?t.rating.value:0;
         var year=t.year||'';
         var sub=String(t.card_subtitle||'').split('/')[0].trim();
