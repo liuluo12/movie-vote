@@ -281,22 +281,25 @@ function renderSuggest(){
   box.classList.add('on');
 }
 var dbCbSeq=0;
-function searchDouban(q){
+function searchDouban(q,attempt){
+  attempt=attempt||0;
   var ck='d:'+q,c=dbCache[ck];
   if(c&&Date.now()-c.t<300000)return Promise.resolve(c.v);
   return new Promise(function(resolve){
     var name='dbcb'+(++dbCbSeq)+Date.now().toString(36);
     var script=document.createElement('script');
     var done=false;
-    var to=setTimeout(function(){finish([]);},6000);
-    function finish(res){
+    var to=setTimeout(function(){finish([],true);},6000);
+    function finish(res,retryable){
       if(done)return;done=true;
       clearTimeout(to);
       try{delete window[name];}catch(_){window[name]=undefined;}
       if(script.parentNode)script.parentNode.removeChild(script);
       res=res||[];
-      if(res.length)dbCache[ck]={t:Date.now(),v:res};
-      resolve(res);
+      if(res.length){dbCache[ck]={t:Date.now(),v:res};resolve(res);return;}
+      if(retryable&&attempt<2){
+        setTimeout(function(){searchDouban(q,attempt+1).then(resolve);},350*(attempt+1));
+      }else resolve(res);
     }
     window[name]=function(data){
       var items=(data&&data.subjects&&data.subjects.items)||[];
@@ -324,7 +327,7 @@ function searchDouban(q){
       });
       finish(out.slice(0,8));
     };
-    script.onerror=function(){finish([]);};
+    script.onerror=function(){finish([],true);};
     script.src='https://m.douban.com/rexxar/api/v2/search/subjects?q='+encodeURIComponent(q)+'&type=movie&start=0&count=10&callback='+name+'&_='+Date.now();
     document.head.appendChild(script);
   });
