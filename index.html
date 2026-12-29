@@ -183,7 +183,7 @@ async function tryAdmin(){
 var MOVIE_DB=null;
 var suggestList=[], wikiPending=false, sugTimer=null, wdSeq=0;
 var selectedMovie=null;
-var FILM_RE=/(电影|電影|影片|film|movie|紀錄片|纪录片|短片|特攝|特摄)/i;
+var FILM_RE=/(电影|電影|影片|film|movie|紀錄片|纪录片|短片|特攝|特摄|科幻片|動作片|动作片|劇情片|剧情片|喜劇片|喜剧片|愛情片|爱情片|恐怖片|驚悚片|惊悚片|懸疑片|悬疑片|犯罪片|戰爭片|战争片|奇幻片|冒險片|冒险片|歌舞片|傳記片|传记片|歷史片|历史片|西部片|武俠片|武侠片|災難片|灾难片|動畫片|动画片|兒童片|儿童片|家庭片)/i;
 
 function movNorm(s){
   return String(s||'').toLowerCase().replace(/[\s\u3000·•:：\-—–_,，.。!！?？'"“”‘’()（）\[\]【】《》<>\/\\]/g,'');
@@ -214,7 +214,10 @@ function searchLocal(q){
   out.sort(function(a,b){return (a.score-b.score)||(b.r-a.r);});
   return out.slice(0,8);
 }
+var wikiCache={},dbCache={};
 async function searchWiki(q){
+  var ck='w:'+q,c=wikiCache[ck];
+  if(c&&Date.now()-c.t<300000)return c.v;
   var ctl=new AbortController(),to=setTimeout(function(){ctl.abort();},7000);
   try{
     var url='https://www.wikidata.org/w/api.php?action=wbsearchentities&search='+encodeURIComponent(q)
@@ -241,6 +244,7 @@ async function searchWiki(q){
         r:0
       });
     });
+    if(out.length)wikiCache[ck]={t:Date.now(),v:out};
     return out;
   }catch(_){return [];}
   finally{clearTimeout(to);}
@@ -278,6 +282,8 @@ function renderSuggest(){
 }
 var dbCbSeq=0;
 function searchDouban(q){
+  var ck='d:'+q,c=dbCache[ck];
+  if(c&&Date.now()-c.t<300000)return Promise.resolve(c.v);
   return new Promise(function(resolve){
     var name='dbcb'+(++dbCbSeq)+Date.now().toString(36);
     var script=document.createElement('script');
@@ -288,7 +294,9 @@ function searchDouban(q){
       clearTimeout(to);
       try{delete window[name];}catch(_){window[name]=undefined;}
       if(script.parentNode)script.parentNode.removeChild(script);
-      resolve(res||[]);
+      res=res||[];
+      if(res.length)dbCache[ck]={t:Date.now(),v:res};
+      resolve(res);
     }
     window[name]=function(data){
       var items=(data&&data.subjects&&data.subjects.items)||[];
@@ -331,12 +339,15 @@ function onInputChange(){
   renderSuggest();
   clearTimeout(sugTimer);
   sugTimer=setTimeout(async function(){
+    var wdP=searchWiki(v);
     var db=await searchDouban(v);
-    var wd=[];
-    if(!db.length)wd=await searchWiki(v);
+    if(document.getElementById('name').value.trim()!==v)return;
+    mergeSuggest(db);
+    renderSuggest();
+    var wd=await wdP;
     if(document.getElementById('name').value.trim()!==v)return;
     wikiPending=false;
-    mergeSuggest(db);mergeSuggest(wd);
+    mergeSuggest(wd);
     renderSuggest();
   },300);
 }
@@ -358,7 +369,7 @@ async function resolveMovie(name){
   for(var j=0;j<res.length;j++){
     var names=res[j].names||[res[j].t];
     for(var k=0;k<names.length;k++){
-      if(movNorm(names[k])===n)return {t:res[j].t,src:'wd'};
+      if(movNorm(names[k])===n)return {t:names[k],src:'wd'};
     }
   }
   return null;
